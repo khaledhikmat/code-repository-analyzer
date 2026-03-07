@@ -1,0 +1,18 @@
+version: '3.8'
+
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./workspaces:/app/workspaces
+      - ./screenshots:/app/screenshots
+      - ./reports:/app/reports
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - MAX_BUDGET_USD=5.0
+      - MAX_TURNS=30
+      - WORKSPACE_DIR=/app/workspaces
+      - SCREENSHOTS_DIR=/app/screenshots
+    restart: unless-stopped

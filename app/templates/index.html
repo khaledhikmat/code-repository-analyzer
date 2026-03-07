@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Code Repository Analyzer</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+</head>
+<body>
+    <header>
+        <div class="container">
+            <h1>🔍 Code Repository Analyzer</h1>
+            <p class="subtitle">Analyze repositories using Claude Agent SDK</p>
+        </div>
+    </header>
+
+    <div class="container">
+        <!-- Step 1: Create Session -->
+        <div class="card" id="session-section">
+            <h2>Step 1: Enter Repository URL</h2>
+            <form id="session-form">
+                <div class="form-group">
+                    <label for="repo-url">GitHub or GitLab Repository URL</label>
+                    <input
+                        type="url"
+                        id="repo-url"
+                        name="repo_url"
+                        placeholder="https://github.com/username/repository"
+                        required
+                    >
+                </div>
+                <button type="submit" id="create-session-btn">
+                    Create Analysis Session
+                </button>
+            </form>
+
+            <div id="session-result" class="mt-2"></div>
+        </div>
+
+        <!-- Step 2: Analyze Repository -->
+        <div class="card hidden" id="analysis-section">
+            <h2>Step 2: Analyze Repository (Optional)</h2>
+
+            <div class="session-info" id="session-info"></div>
+
+            <p>You can analyze the repository first, or skip directly to asking questions.</p>
+
+            <div class="flex">
+                <button id="analyze-btn">Analyze Repository</button>
+                <button id="skip-analysis-btn" class="btn-secondary">Skip to Questions</button>
+            </div>
+            <div id="analysis-output" class="mt-2"></div>
+        </div>
+
+        <!-- Step 3: Ask Questions -->
+        <div class="card hidden" id="questions-section">
+            <h2>Step 3: Ask Questions About the Code</h2>
+
+            <form id="question-form">
+                <div class="form-group">
+                    <label for="question">Your Question</label>
+                    <textarea
+                        id="question"
+                        name="question"
+                        placeholder="e.g., Where is user authentication handled?"
+                        required
+                    ></textarea>
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="generate-screenshots" checked>
+                        Generate code screenshots
+                    </label>
+                </div>
+                <button type="submit" id="ask-btn">Ask Question</button>
+            </form>
+
+            <div id="qa-history" class="mt-2"></div>
+        </div>
+
+        <!-- Step 4: Generate Report -->
+        <div class="card hidden" id="report-section">
+            <h2>Step 4: Generate Report</h2>
+
+            <p>Generate a Markdown report with all your questions and answers.</p>
+
+            <div class="form-group">
+                <label>
+                    <input type="checkbox" id="embed-images" checked>
+                    Embed screenshots (larger file, self-contained)
+                </label>
+            </div>
+
+            <div class="flex">
+                <button id="generate-report-btn">Generate Report</button>
+                <button id="download-report-btn" class="btn-secondary hidden">Download Report</button>
+            </div>
+
+            <div id="report-result" class="mt-2"></div>
+        </div>
+
+        <!-- All Reports -->
+        <div class="card">
+            <h2>📚 All Reports</h2>
+            <p>View and download previously generated reports.</p>
+
+            <button id="refresh-reports-btn" class="btn-secondary">Refresh Reports List</button>
+
+            <div id="reports-list" class="mt-2"></div>
+        </div>
+    </div>
+
+    <script>
+        let currentSessionId = null;
+        let qaCount = 0;
+
+        // Step 1: Create Session
+        document.getElementById('session-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            console.log('[DEBUG] Session form submitted');
+
+            const repoUrl = document.getElementById('repo-url').value;
+            console.log('[DEBUG] Repository URL:', repoUrl);
+
+            const btn = document.getElementById('create-session-btn');
+            const resultDiv = document.getElementById('session-result');
+
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loading"></span> Creating session...';
+
+            try {
+                console.log('[DEBUG] Sending request to create session...');
+                const response = await fetch('/api/repos/sessions', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ repo_url: repoUrl })
+                });
+
+                console.log('[DEBUG] Response status:', response.status);
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    console.error('[ERROR] Response not OK:', errorText);
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const data = await response.json();
+                console.log('[DEBUG] Response data:', data);
+
+                currentSessionId = data.session_id;
+                console.log('[SUCCESS] Session created:', currentSessionId);
+
+                resultDiv.innerHTML = `
+                    <div class="alert alert-success">
+                        ✓ Session created successfully!<br>
+                        Session ID: <code>${currentSessionId}</code>
+                    </div>
+                `;
+
+                // Show next section
+                document.getElementById('analysis-section').classList.remove('hidden');
+                document.getElementById('session-info').innerHTML = `
+                    <strong>Repository:</strong> ${repoUrl}<br>
+                    <strong>Session ID:</strong> <code>${currentSessionId}</code>
+                `;
+
+            } catch (error) {
+                console.error('[ERROR] Session creation failed:', error);
+                resultDiv.innerHTML = `
+                    <div class="alert alert-error">
+                        ✗ Error: ${error.message}
+                    </div>
+                `;
+            } finally {
+                console.log('[DEBUG] Finally block - resetting button');
+                btn.disabled = false;
+                btn.textContent = 'Create Analysis Session';
+            }
+        });
+
+        // Step 2: Analyze Repository
+        document.getElementById('analyze-btn').addEventListener('click', async () => {
+            const btn = document.getElementById('analyze-btn');
+            const outputDiv = document.getElementById('analysis-output');
+
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loading"></span> Analyzing...';
+            outputDiv.innerHTML = '<div class="stream-message">Starting repository analysis... (this may take a minute)</div>';
+
+            try {
+                const response = await fetch('/api/repos/analyze', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ session_id: currentSessionId })
+                });
+
+                const data = await response.json();
+
+                // Display clean summary
+                if (data.summary) {
+                    const formattedSummary = data.summary
+                        .replace(/\n/g, '<br>')
+                        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+                    outputDiv.innerHTML = `<div class="stream-message">${formattedSummary}</div>`;
+                } else {
+                    outputDiv.innerHTML = '<div class="stream-message">Repository cloned and ready for analysis!</div>';
+                }
+
+                outputDiv.innerHTML += '<div class="stream-message stream-success">✓ Ready to answer questions!</div>';
+
+                // Show next sections
+                document.getElementById('questions-section').classList.remove('hidden');
+                document.getElementById('report-section').classList.remove('hidden');
+
+            } catch (error) {
+                outputDiv.innerHTML += `<div class="stream-message stream-error">✗ Error: ${error.message}</div>`;
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Re-analyze Repository';
+            }
+        });
+
+        // Skip Analysis Button
+        document.getElementById('skip-analysis-btn').addEventListener('click', () => {
+            // Show next sections without analysis
+            document.getElementById('questions-section').classList.remove('hidden');
+            document.getElementById('report-section').classList.remove('hidden');
+            document.getElementById('analysis-output').innerHTML =
+                '<div class="stream-message">Skipped analysis. Repository will be cloned when you ask your first question.</div>';
+        });
+
+        // Step 3: Ask Questions
+        document.getElementById('question-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const question = document.getElementById('question').value;
+            const generateScreenshots = document.getElementById('generate-screenshots').checked;
+            const btn = document.getElementById('ask-btn');
+            const historyDiv = document.getElementById('qa-history');
+
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loading"></span> Processing...';
+
+            const qaItem = document.createElement('div');
+            qaItem.className = 'qa-item';
+            qaItem.innerHTML = `
+                <div class="question">Q: ${question}</div>
+                <div class="answer" id="answer-${qaCount}">Thinking...</div>
+            `;
+            historyDiv.appendChild(qaItem);
+
+            const currentQaIndex = qaCount;
+            qaCount++;
+
+            try {
+                console.log('Asking question with session ID:', currentSessionId);
+
+                if (!currentSessionId) {
+                    throw new Error('No session ID available. Please create a session first.');
+                }
+
+                const response = await fetch('/api/questions/ask', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        session_id: currentSessionId,
+                        question: question,
+                        generate_screenshots: generateScreenshots
+                    })
+                });
+
+                const data = await response.json();
+
+                // Display answer with formatting (preserve line breaks and basic formatting)
+                const answerDiv = document.getElementById(`answer-${currentQaIndex}`);
+                // Convert line breaks to <br> and preserve formatting
+                let formattedAnswer = (data.answer || 'Answer received.')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/\n/g, '<br>')
+                    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                    .replace(/`(.*?)`/g, '<code>$1</code>');
+                answerDiv.innerHTML = formattedAnswer;
+
+                console.log('Answer length:', data.answer.length);
+                console.log('Code blocks:', data.code_blocks);
+                console.log('Screenshots:', data.screenshots);
+
+                // Display screenshots if any
+                if (data.screenshots && data.screenshots.length > 0) {
+                    for (const screenshotPath of data.screenshots) {
+                        const screenshotDiv = document.createElement('div');
+                        screenshotDiv.className = 'screenshot-container';
+                        // Extract just the filename from the full path
+                        const filename = screenshotPath.split('/').pop();
+                        screenshotDiv.innerHTML = `<img src="/screenshots/${filename}" alt="Code screenshot">`;
+                        qaItem.appendChild(screenshotDiv);
+                    }
+                }
+
+                document.getElementById('question').value = '';
+
+            } catch (error) {
+                document.getElementById(`answer-${currentQaIndex}`).innerHTML =
+                    `<span class="stream-error">Error: ${error.message}</span>`;
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Ask Question';
+            }
+        });
+
+        // Step 4: Generate Report
+        document.getElementById('generate-report-btn').addEventListener('click', async () => {
+            const embedImages = document.getElementById('embed-images').checked;
+            const btn = document.getElementById('generate-report-btn');
+            const resultDiv = document.getElementById('report-result');
+            const downloadBtn = document.getElementById('download-report-btn');
+
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loading"></span> Generating...';
+
+            try {
+                const response = await fetch('/api/reports/generate', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        session_id: currentSessionId,
+                        embed_images: embedImages
+                    })
+                });
+
+                const data = await response.json();
+
+                resultDiv.innerHTML = `
+                    <div class="alert alert-success">
+                        ✓ Report generated successfully!<br>
+                        Filename: <code>${data.filename}</code><br>
+                        Size: ${(data.size_bytes / 1024).toFixed(2)} KB
+                    </div>
+                `;
+
+                downloadBtn.classList.remove('hidden');
+
+            } catch (error) {
+                resultDiv.innerHTML = `
+                    <div class="alert alert-error">
+                        ✗ Error: ${error.message}
+                    </div>
+                `;
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Generate Report';
+            }
+        });
+
+        document.getElementById('download-report-btn').addEventListener('click', () => {
+            window.location.href = `/api/reports/download/${currentSessionId}`;
+        });
+
+        // Load all reports
+        async function loadReports() {
+            const reportsListDiv = document.getElementById('reports-list');
+            reportsListDiv.innerHTML = '<div class="stream-message">Loading reports...</div>';
+
+            try {
+                const response = await fetch('/api/reports/list');
+                const data = await response.json();
+
+                if (data.reports && data.reports.length > 0) {
+                    let html = '<table style="width: 100%; border-collapse: collapse;">';
+                    html += '<thead><tr style="border-bottom: 2px solid var(--border-color);">';
+                    html += '<th style="text-align: left; padding: 0.5rem;">Filename</th>';
+                    html += '<th style="text-align: left; padding: 0.5rem;">Size</th>';
+                    html += '<th style="text-align: left; padding: 0.5rem;">Created</th>';
+                    html += '<th style="text-align: left; padding: 0.5rem;">Actions</th>';
+                    html += '</tr></thead><tbody>';
+
+                    for (const report of data.reports) {
+                        const sizeKB = (report.size_bytes / 1024).toFixed(2);
+                        const date = new Date(report.created_at * 1000).toLocaleString();
+
+                        html += '<tr style="border-bottom: 1px solid var(--border-color);">';
+                        html += `<td style="padding: 0.5rem;"><code>${report.filename}</code></td>`;
+                        html += `<td style="padding: 0.5rem;">${sizeKB} KB</td>`;
+                        html += `<td style="padding: 0.5rem;">${date}</td>`;
+                        html += `<td style="padding: 0.5rem;">`;
+                        html += `<a href="/api/reports/download-by-name/${report.filename}" style="color: var(--primary-color); text-decoration: none; margin-right: 1rem;">Download</a>`;
+                        html += `<a href="/reports/${report.filename}" target="_blank" style="color: var(--primary-color); text-decoration: none;">View</a>`;
+                        html += `</td>`;
+                        html += '</tr>';
+                    }
+
+                    html += '</tbody></table>';
+                    reportsListDiv.innerHTML = html;
+                } else {
+                    reportsListDiv.innerHTML = '<div class="stream-message">No reports generated yet.</div>';
+                }
+            } catch (error) {
+                reportsListDiv.innerHTML = `<div class="stream-message stream-error">Error loading reports: ${error.message}</div>`;
+            }
+        }
+
+        // Load reports on page load
+        loadReports();
+
+        // Refresh reports button
+        document.getElementById('refresh-reports-btn').addEventListener('click', loadReports);
+    </script>
+</body>
+</html>
