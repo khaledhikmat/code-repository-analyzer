@@ -259,3 +259,20 @@ button:disabled {
     background: #d1fae5;
     color: #065f46;
 }
+
+/* Provider Info Banner */
+.info-banner {
+    background-color: #e3f2fd;
+    padding: 0.75rem 1rem;
+    border-radius: 6px;
+    margin-bottom: 1.5rem;
+    font-size: 0.9rem;
+    color: #1976d2;
+    border-left: 4px solid #1976d2;
+}
+
+.info-banner-error {
+    background-color: #fee2e2;
+    color: #991b1b;
+    border-left-color: #ef4444;
+}

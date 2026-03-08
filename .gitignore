@@ -41,6 +41,7 @@ workspaces/
 screenshots/
 reports/
 *.log
+media/
 
 # Playwright
 .playwright/
