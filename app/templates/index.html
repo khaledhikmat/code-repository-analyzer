@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,11 +8,12 @@
     <link rel="stylesheet" href="/static/styles.css">
     <script src="https://unpkg.com/htmx.org@1.9.10"></script>
 </head>
+
 <body>
     <header>
         <div class="container">
             <h1>🔍 Code Repository Analyzer</h1>
-            <p class="subtitle">Analyze repositories using Claude Agent SDK</p>
+            <p class="subtitle">Analyze repositories using AI Agents</p>
         </div>
     </header>
 
@@ -27,13 +29,8 @@
             <form id="session-form">
                 <div class="form-group">
                     <label for="repo-url">GitHub or GitLab Repository URL</label>
-                    <input
-                        type="url"
-                        id="repo-url"
-                        name="repo_url"
-                        placeholder="https://github.com/username/repository"
-                        required
-                    >
+                    <input type="url" id="repo-url" name="repo_url" placeholder="https://github.com/username/repository"
+                        required>
                 </div>
                 <button type="submit" id="create-session-btn">
                     Create Analysis Session
@@ -65,12 +62,8 @@
             <form id="question-form">
                 <div class="form-group">
                     <label for="question">Your Question</label>
-                    <textarea
-                        id="question"
-                        name="question"
-                        placeholder="e.g., Where is user authentication handled?"
-                        required
-                    ></textarea>
+                    <textarea id="question" name="question" placeholder="e.g., Where is user authentication handled?"
+                        required></textarea>
                 </div>
                 <div class="form-group">
                     <label>
@@ -88,7 +81,16 @@
         <div class="card hidden" id="report-section">
             <h2>Step 4: Generate Report</h2>
 
-            <p>Generate a Markdown report with all your questions and answers.</p>
+            <p>Generate a comprehensive report with all your questions and answers.</p>
+
+            <div class="form-group">
+                <label for="report-format">Report Format</label>
+                <select id="report-format">
+                    <option value="markdown">Markdown (.md)</option>
+                    <option value="pdf">PDF (.pdf)</option>
+                    <option value="both">Both (Markdown + PDF)</option>
+                </select>
+            </div>
 
             <div class="form-group">
                 <label>
@@ -99,7 +101,8 @@
 
             <div class="flex">
                 <button id="generate-report-btn">Generate Report</button>
-                <button id="download-report-btn" class="btn-secondary hidden">Download Report</button>
+                <button id="download-md-btn" class="btn-secondary hidden">Download Markdown</button>
+                <button id="download-pdf-btn" class="btn-secondary hidden">Download PDF</button>
             </div>
 
             <div id="report-result" class="mt-2"></div>
@@ -169,7 +172,7 @@
                 console.log('[DEBUG] Sending request to create session...');
                 const response = await fetch('/api/repos/sessions', {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ repo_url: repoUrl })
                 });
 
@@ -227,7 +230,7 @@
             try {
                 const response = await fetch('/api/repos/analyze', {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ session_id: currentSessionId })
                 });
 
@@ -297,7 +300,7 @@
 
                 const response = await fetch('/api/questions/ask', {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         session_id: currentSessionId,
                         question: question,
@@ -348,35 +351,48 @@
 
         // Step 4: Generate Report
         document.getElementById('generate-report-btn').addEventListener('click', async () => {
+            const format = document.getElementById('report-format').value;
             const embedImages = document.getElementById('embed-images').checked;
             const btn = document.getElementById('generate-report-btn');
             const resultDiv = document.getElementById('report-result');
-            const downloadBtn = document.getElementById('download-report-btn');
+            const downloadMdBtn = document.getElementById('download-md-btn');
+            const downloadPdfBtn = document.getElementById('download-pdf-btn');
 
             btn.disabled = true;
             btn.innerHTML = '<span class="loading"></span> Generating...';
 
+            // Hide download buttons
+            downloadMdBtn.classList.add('hidden');
+            downloadPdfBtn.classList.add('hidden');
+
             try {
                 const response = await fetch('/api/reports/generate', {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         session_id: currentSessionId,
-                        embed_images: embedImages
+                        embed_images: embedImages,
+                        format: format
                     })
                 });
 
                 const data = await response.json();
 
-                resultDiv.innerHTML = `
-                    <div class="alert alert-success">
-                        ✓ Report generated successfully!<br>
-                        Filename: <code>${data.filename}</code><br>
-                        Size: ${(data.size_bytes / 1024).toFixed(2)} KB
-                    </div>
-                `;
+                let successMessage = '✓ Report generated successfully!<br>';
 
-                downloadBtn.classList.remove('hidden');
+                // Show markdown info
+                if (data.markdown) {
+                    successMessage += `<strong>Markdown:</strong> <code>${data.markdown.filename}</code> (${(data.markdown.size_bytes / 1024).toFixed(2)} KB)<br>`;
+                    downloadMdBtn.classList.remove('hidden');
+                }
+
+                // Show PDF info
+                if (data.pdf) {
+                    successMessage += `<strong>PDF:</strong> <code>${data.pdf.filename}</code> (${(data.pdf.size_bytes / 1024).toFixed(2)} KB)<br>`;
+                    downloadPdfBtn.classList.remove('hidden');
+                }
+
+                resultDiv.innerHTML = `<div class="alert alert-success">${successMessage}</div>`;
 
             } catch (error) {
                 resultDiv.innerHTML = `
@@ -390,8 +406,12 @@
             }
         });
 
-        document.getElementById('download-report-btn').addEventListener('click', () => {
-            window.location.href = `/api/reports/download/${currentSessionId}`;
+        document.getElementById('download-md-btn').addEventListener('click', () => {
+            window.location.href = `/api/reports/download/${currentSessionId}?format=markdown`;
+        });
+
+        document.getElementById('download-pdf-btn').addEventListener('click', () => {
+            window.location.href = `/api/reports/download/${currentSessionId}?format=pdf`;
         });
 
         // Load all reports
@@ -407,6 +427,7 @@
                     let html = '<table style="width: 100%; border-collapse: collapse;">';
                     html += '<thead><tr style="border-bottom: 2px solid var(--border-color);">';
                     html += '<th style="text-align: left; padding: 0.5rem;">Filename</th>';
+                    html += '<th style="text-align: left; padding: 0.5rem;">Format</th>';
                     html += '<th style="text-align: left; padding: 0.5rem;">Size</th>';
                     html += '<th style="text-align: left; padding: 0.5rem;">Created</th>';
                     html += '<th style="text-align: left; padding: 0.5rem;">Actions</th>';
@@ -415,14 +436,20 @@
                     for (const report of data.reports) {
                         const sizeKB = (report.size_bytes / 1024).toFixed(2);
                         const date = new Date(report.created_at * 1000).toLocaleString();
+                        const formatBadge = report.format === 'pdf' ?
+                            '<span style="background: #ef4444; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.8rem;">PDF</span>' :
+                            '<span style="background: #10b981; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.8rem;">MD</span>';
 
                         html += '<tr style="border-bottom: 1px solid var(--border-color);">';
                         html += `<td style="padding: 0.5rem;"><code>${report.filename}</code></td>`;
+                        html += `<td style="padding: 0.5rem;">${formatBadge}</td>`;
                         html += `<td style="padding: 0.5rem;">${sizeKB} KB</td>`;
                         html += `<td style="padding: 0.5rem;">${date}</td>`;
                         html += `<td style="padding: 0.5rem;">`;
                         html += `<a href="/api/reports/download-by-name/${report.filename}" style="color: var(--primary-color); text-decoration: none; margin-right: 1rem;">Download</a>`;
-                        html += `<a href="/reports/${report.filename}" target="_blank" style="color: var(--primary-color); text-decoration: none;">View</a>`;
+                        if (report.format === 'markdown') {
+                            html += `<a href="/reports/${report.filename}" target="_blank" style="color: var(--primary-color); text-decoration: none;">View</a>`;
+                        }
                         html += `</td>`;
                         html += '</tr>';
                     }
@@ -444,4 +471,5 @@
         document.getElementById('refresh-reports-btn').addEventListener('click', loadReports);
     </script>
 </body>
+
 </html>
