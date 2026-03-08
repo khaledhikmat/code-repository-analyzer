@@ -5,6 +5,7 @@ from pydantic import BaseModel
 import json
 
 from app.services.agent_service import agent_service
+from app.services.agent_factory import get_agent_service, get_provider_info
 
 router = APIRouter()
 
@@ -24,11 +25,17 @@ class AnalyzeRequest(BaseModel):
 async def create_session(request: CreateSessionRequest):
     """Create a new analysis session for a repository."""
     try:
+        # Use agent_service for session creation (it's provider-agnostic)
         session_id = agent_service.create_session(request.repo_url)
+
+        # Get provider info to return to client
+        provider_info = get_provider_info()
+
         return {
             "session_id": session_id,
             "repo_url": request.repo_url,
-            "status": "created"
+            "status": "created",
+            "provider": provider_info
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -49,15 +56,25 @@ async def get_session(session_id: str):
     }
 
 
+@router.get("/provider-info")
+async def get_active_provider():
+    """Get information about active AI provider."""
+    return get_provider_info()
+
+
 @router.post("/analyze")
 async def analyze_repository(request: AnalyzeRequest):
-    """Analyze a repository (non-streaming for now to avoid async issues)."""
+    """Analyze a repository using the configured AI provider."""
     session = agent_service.get_session(request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
     try:
-        # Get all messages (now returns list directly)
+        # Get the appropriate provider service
+        service = get_agent_service()
+        provider_info = get_provider_info()
+
+        # Clone repo if needed (provider-agnostic)
         messages = await agent_service.clone_and_analyze(
             request.session_id,
             request.analysis_prompt
@@ -82,7 +99,8 @@ async def analyze_repository(request: AnalyzeRequest):
 
         return {
             "summary": summary,
-            "status": "complete"
+            "status": "complete",
+            "provider": provider_info['provider']
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

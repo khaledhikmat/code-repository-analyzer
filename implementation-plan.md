@@ -1377,6 +1377,738 @@ pgloader compliance.db postgresql://user:password@localhost/compliance
 
 ---
 
+## Phase 3: Gemini Model SDK Integration
+
+**Timeline:** 5-6 days (~18-22 hours)
+**Complexity:** Medium-High
+**Risk:** Medium (new AI provider integration)
+
+### Overview
+
+Add support for Google's Gemini API alongside Claude Agent SDK, allowing users to choose their AI provider via `.env` configuration. Provider is auto-detected based on which API key is present.
+
+### Why Add Gemini?
+
+- **Cost Savings**: 40-60% cheaper than Claude (Gemini 2.5 Flash vs Claude Sonnet)
+- **Free Tier**: Gemini 2.5 Flash offers free tier for development/testing
+- **User Choice**: Flexibility to use preferred model or switch based on budget
+- **Performance**: Faster iteration speed for some code analysis tasks
+- **Future-Proof**: Multi-provider support reduces vendor lock-in
+
+### Key Research Findings
+
+#### Gemini SDK Information
+- **Package**: `google-genai>=1.0.0` (GA release, not experimental)
+- **Import**: `from google import genai`
+- **Capabilities**: Function calling with automatic execution, multi-turn conversations
+- **Models**: Gemini 2.5 Flash (default), Gemini 2.5 Pro, Gemini 3.1 Pro
+
+#### Critical Differences from Claude Agent SDK
+
+| Feature | Claude Agent SDK | Gemini API |
+|---------|-----------------|------------|
+| **Built-in grep** | ✅ Yes | ❌ No - must implement |
+| **Built-in file read** | ✅ Yes | ❌ No - must implement |
+| **Built-in bash** | ✅ Yes | ❌ No - must implement |
+| **Built-in glob** | ✅ Yes | ❌ No - must implement |
+| **Auto-execution** | ✅ Yes (all tools) | ✅ Yes (Python functions) |
+| **Async generators** | ✅ Yes (complex) | ❌ No (simpler sync API) |
+| **Pricing** | $3/M input tokens | $0.00/M (free tier) or $1.25/M (Pro) |
+
+**Key Insight**: Gemini requires custom tool implementation (grep, read, bash, glob) but has simpler async handling (no async generators).
+
+### Step 3.1: Add Dependencies (30 minutes)
+
+**Update `requirements.txt`:**
+```txt
+# Existing dependencies...
+
+# NEW: Gemini Model SDK
+google-genai>=1.0.0
+```
+
+**Installation:**
+```bash
+pip install google-genai
+```
+
+### Step 3.2: Environment Configuration (1 hour)
+
+**Update `.env.example`:**
+```env
+# Existing settings...
+
+# AI Provider Configuration
+# Provide ANTHROPIC_API_KEY for Claude, GEMINI_API_KEY for Gemini, or both
+ANTHROPIC_API_KEY=your_anthropic_key_here
+GEMINI_API_KEY=your_gemini_key_here
+
+# Optional: Force specific provider (auto-detected if not set)
+# MODEL_PROVIDER=claude  # or "gemini"
+# If both keys present and MODEL_PROVIDER not set, defaults to Claude
+
+# Gemini Model Selection (default: gemini-2.5-flash)
+# GEMINI_MODEL=gemini-2.5-flash  # Free tier, fast, cost-effective
+# GEMINI_MODEL=gemini-2.5-pro    # Higher quality, 1M context, $1.25/M input
+```
+
+**Update `app/config.py`:**
+```python
+class Settings:
+    # Existing settings...
+
+    # AI Provider Settings
+    ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    MODEL_PROVIDER: str = os.getenv("MODEL_PROVIDER", "")  # "claude" | "gemini" | ""
+
+    # Gemini Settings
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+    def get_active_provider(self) -> str:
+        """Auto-detect provider based on API keys."""
+        if self.MODEL_PROVIDER:
+            return self.MODEL_PROVIDER
+
+        # Auto-detect: default to Claude if both present
+        if self.ANTHROPIC_API_KEY:
+            return "claude"
+        elif self.GEMINI_API_KEY:
+            return "gemini"
+        else:
+            raise ValueError("No AI provider API key configured")
+```
+
+### Step 3.3: Implement Custom Tools for Gemini (3-4 hours)
+
+**New directory:** `app/services/tools/`
+
+**File:** `app/services/tools/__init__.py`
+```python
+"""Custom tools for Gemini function calling."""
+```
+
+**File:** `app/services/tools/grep_tool.py`
+```python
+import subprocess
+from pathlib import Path
+from typing import Optional
+
+def grep_search(
+    pattern: str,
+    directory: str = ".",
+    file_pattern: str = "*",
+    max_results: int = 100
+) -> str:
+    """Search for regex pattern in files.
+
+    Args:
+        pattern: Regular expression to search for
+        directory: Directory to search in (relative to workspace)
+        file_pattern: Glob pattern for files (e.g., "*.py", "*.js")
+        max_results: Maximum number of results to return
+
+    Returns:
+        Search results with file paths and line numbers
+    """
+    try:
+        result = subprocess.run(
+            [
+                'grep',
+                '-r',           # Recursive
+                '-n',           # Show line numbers
+                '-H',           # Show file names
+                '--include', file_pattern,
+                pattern,
+                directory
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30
+        )
+
+        if result.returncode == 0:
+            lines = result.stdout.strip().split('\n')
+            if len(lines) > max_results:
+                return '\n'.join(lines[:max_results]) + f'\n\n... ({len(lines) - max_results} more results)'
+            return result.stdout
+        elif result.returncode == 1:
+            return "No matches found"
+        else:
+            return f"Error: {result.stderr}"
+
+    except subprocess.TimeoutExpired:
+        return "Error: Search timed out (>30s)"
+    except Exception as e:
+        return f"Error: {str(e)}"
+```
+
+**File:** `app/services/tools/read_tool.py`
+```python
+from pathlib import Path
+from typing import Optional
+
+def read_file(file_path: str, max_lines: Optional[int] = None) -> str:
+    """Read contents of a file.
+
+    Args:
+        file_path: Path to file (relative to workspace)
+        max_lines: Optional limit on number of lines to read
+
+    Returns:
+        File contents as string
+    """
+    try:
+        path = Path(file_path)
+
+        if not path.exists():
+            return f"Error: File not found: {file_path}"
+
+        if not path.is_file():
+            return f"Error: Not a file: {file_path}"
+
+        content = path.read_text(encoding='utf-8')
+
+        if max_lines:
+            lines = content.split('\n')
+            if len(lines) > max_lines:
+                return '\n'.join(lines[:max_lines]) + f'\n\n... ({len(lines) - max_lines} more lines)'
+
+        return content
+
+    except UnicodeDecodeError:
+        return f"Error: Cannot read file (binary or unsupported encoding): {file_path}"
+    except Exception as e:
+        return f"Error reading file: {str(e)}"
+```
+
+**File:** `app/services/tools/bash_tool.py`
+```python
+import subprocess
+from typing import Optional
+
+def run_bash(command: str, timeout: int = 30) -> str:
+    """Execute bash command in workspace.
+
+    Args:
+        command: Bash command to execute
+        timeout: Command timeout in seconds (default: 30)
+
+    Returns:
+        Command output (stdout + stderr)
+    """
+    try:
+        # Security: Warn about potentially dangerous commands
+        dangerous_patterns = ['rm -rf /', 'dd if=', 'mkfs', ':(){:|:&};:']
+        if any(pattern in command for pattern in dangerous_patterns):
+            return f"Error: Command blocked for safety: {command}"
+
+        result = subprocess.run(
+            ['bash', '-c', command],
+            capture_output=True,
+            text=True,
+            timeout=timeout
+        )
+
+        output = ""
+        if result.stdout:
+            output += result.stdout
+        if result.stderr:
+            output += "\n[stderr]\n" + result.stderr
+
+        return output if output else "Command completed with no output"
+
+    except subprocess.TimeoutExpired:
+        return f"Error: Command timed out (>{timeout}s)"
+    except Exception as e:
+        return f"Error executing command: {str(e)}"
+```
+
+**File:** `app/services/tools/glob_tool.py`
+```python
+from pathlib import Path
+from typing import List
+
+def glob_search(pattern: str, directory: str = ".") -> str:
+    """Search for files matching glob pattern.
+
+    Args:
+        pattern: Glob pattern (e.g., "**/*.py", "src/**/*.js")
+        directory: Directory to search in
+
+    Returns:
+        Newline-separated list of matching file paths
+    """
+    try:
+        dir_path = Path(directory)
+
+        if not dir_path.exists():
+            return f"Error: Directory not found: {directory}"
+
+        matches = list(dir_path.glob(pattern))
+
+        if not matches:
+            return f"No files found matching pattern: {pattern}"
+
+        # Sort by modification time (most recent first)
+        matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+
+        # Limit to 500 results
+        if len(matches) > 500:
+            results = '\n'.join(str(p) for p in matches[:500])
+            return results + f'\n\n... ({len(matches) - 500} more files)'
+
+        return '\n'.join(str(p) for p in matches)
+
+    except Exception as e:
+        return f"Error: {str(e)}"
+```
+
+### Step 3.4: Create Gemini Agent Service (4-5 hours)
+
+**New file:** `app/services/gemini_agent_service.py`
+
+```python
+from google import genai
+from google.genai import types
+from pathlib import Path
+from typing import List, Optional
+import os
+import asyncio
+from app.config import settings
+from app.services.tools.grep_tool import grep_search
+from app.services.tools.read_tool import read_file
+from app.services.tools.bash_tool import run_bash
+from app.services.tools.glob_tool import glob_search
+
+class GeminiAgentService:
+    """Service for Gemini API with custom code analysis tools."""
+
+    def __init__(self, api_key: str):
+        self.client = genai.Client(api_key=api_key)
+        self.model = settings.GEMINI_MODEL
+
+    def _create_tools(self, workspace_path: str) -> List:
+        """Create custom tools bound to workspace path.
+
+        Tools are Python functions that Gemini can call automatically.
+        """
+        workspace = Path(workspace_path)
+
+        # Create closures with workspace context
+        def _grep(pattern: str, directory: str = ".", file_pattern: str = "*") -> str:
+            full_dir = workspace / directory
+            return grep_search(pattern, str(full_dir), file_pattern)
+
+        def _read(file_path: str, max_lines: Optional[int] = None) -> str:
+            full_path = workspace / file_path
+            return read_file(str(full_path), max_lines)
+
+        def _bash(command: str) -> str:
+            # Execute in workspace directory
+            original_cwd = os.getcwd()
+            try:
+                os.chdir(workspace)
+                return run_bash(command)
+            finally:
+                os.chdir(original_cwd)
+
+        def _glob(pattern: str, directory: str = ".") -> str:
+            full_dir = workspace / directory
+            return glob_search(pattern, str(full_dir))
+
+        # Assign proper names for Gemini to understand
+        _grep.__name__ = "grep_search"
+        _read.__name__ = "read_file"
+        _bash.__name__ = "run_bash"
+        _glob.__name__ = "glob_search"
+
+        return [_grep, _read, _bash, _glob]
+
+    def _run_query_sync(self, prompt: str, workspace_path: str) -> dict:
+        """Run Gemini query with automatic function calling.
+
+        Simpler than Claude SDK - no async generators!
+        """
+        tools = self._create_tools(workspace_path)
+
+        try:
+            response = self.client.models.generate_content(
+                model=self.model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    tools=tools,
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig()
+                )
+            )
+
+            # Extract text response
+            text_response = response.text if hasattr(response, 'text') else ""
+
+            return {
+                "answer": text_response,
+                "provider": "gemini",
+                "model": self.model
+            }
+
+        except Exception as e:
+            return {
+                "answer": f"Error from Gemini: {str(e)}",
+                "provider": "gemini",
+                "model": self.model,
+                "error": True
+            }
+
+    async def ask_question(self, question: str, workspace_path: str) -> dict:
+        """Async wrapper for asking questions about code.
+
+        Uses thread isolation for consistency with Claude SDK.
+        """
+        return await asyncio.to_thread(
+            self._run_query_sync,
+            question,
+            workspace_path
+        )
+
+    async def analyze_repository(self, workspace_path: str) -> str:
+        """Analyze repository structure and provide summary."""
+        analysis_prompt = f"""
+        Analyze the codebase in the current directory. Provide:
+        1. Project type (language, framework)
+        2. Directory structure overview
+        3. Main entry points
+        4. Key dependencies
+        5. Architecture patterns
+
+        Use the available tools (grep_search, read_file, run_bash, glob_search) to explore the codebase.
+        """
+
+        result = await self.ask_question(analysis_prompt, workspace_path)
+        return result.get("answer", "Analysis failed")
+```
+
+### Step 3.5: Create Agent Factory (2 hours)
+
+**New file:** `app/services/agent_factory.py`
+
+```python
+from typing import Union
+from app.config import settings
+from app.services.agent_service import AgentService
+from app.services.gemini_agent_service import GeminiAgentService
+
+def get_agent_service() -> Union[AgentService, GeminiAgentService]:
+    """Factory to create appropriate agent service based on configuration.
+
+    Auto-detects provider from API keys if MODEL_PROVIDER not set.
+    Defaults to Claude if both keys present.
+    """
+    provider = settings.get_active_provider()
+
+    if provider == "claude":
+        if not settings.ANTHROPIC_API_KEY:
+            raise ValueError("ANTHROPIC_API_KEY not configured")
+        return AgentService()
+
+    elif provider == "gemini":
+        if not settings.GEMINI_API_KEY:
+            raise ValueError("GEMINI_API_KEY not configured")
+        return GeminiAgentService(api_key=settings.GEMINI_API_KEY)
+
+    else:
+        raise ValueError(f"Unknown provider: {provider}")
+
+def get_provider_info() -> dict:
+    """Get information about active AI provider."""
+    try:
+        provider = settings.get_active_provider()
+
+        info = {
+            "provider": provider,
+            "available_providers": []
+        }
+
+        if settings.ANTHROPIC_API_KEY:
+            info["available_providers"].append("claude")
+        if settings.GEMINI_API_KEY:
+            info["available_providers"].append("gemini")
+
+        if provider == "gemini":
+            info["model"] = settings.GEMINI_MODEL
+
+        return info
+
+    except ValueError as e:
+        return {
+            "provider": None,
+            "error": str(e),
+            "available_providers": []
+        }
+```
+
+### Step 3.6: Update Existing Services (2-3 hours)
+
+**Modify:** `app/services/agent_service.py`
+
+Add provider info to session creation and responses:
+
+```python
+from app.services.agent_factory import get_provider_info
+
+# In create_session method, add:
+provider_info = get_provider_info()
+# Store provider info in session metadata
+
+# In ask_question method, add provider to response:
+return {
+    "answer": full_response,
+    "provider": "claude",
+    "model": "claude-agent-sdk"
+}
+```
+
+### Step 3.7: Update API Endpoints (2 hours)
+
+**Modify:** `app/api/repos.py`
+
+```python
+from app.services.agent_factory import get_agent_service, get_provider_info
+
+# Update create_session endpoint
+@router.post("/sessions")
+async def create_session(request: CreateSessionRequest):
+    """Create new analysis session using active provider."""
+    try:
+        agent_service = get_agent_service()
+        provider_info = get_provider_info()
+
+        # ... existing session creation logic ...
+
+        return {
+            "session_id": session_id,
+            "provider": provider_info
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+# Add new endpoint for provider info
+@router.get("/provider-info")
+async def get_active_provider():
+    """Get information about active AI provider."""
+    return get_provider_info()
+```
+
+**Modify:** `app/api/questions.py`
+
+```python
+from app.services.agent_factory import get_agent_service
+
+@router.post("/ask")
+async def ask_question(request: QuestionRequest):
+    """Ask question using active provider."""
+    agent_service = get_agent_service()
+
+    # Rest of existing logic...
+    # Response format stays the same (both providers return same structure)
+```
+
+### Step 3.8: Update Frontend (1-2 hours)
+
+**Modify:** `app/templates/index.html`
+
+Add provider indicator in UI:
+
+```html
+<!-- Add after repository URL input -->
+<div id="provider-info" class="info-banner hidden">
+    <span id="provider-text"></span>
+</div>
+
+<script>
+// Fetch and display provider info on page load
+async function loadProviderInfo() {
+    try {
+        const response = await fetch('/api/repos/provider-info');
+        const info = await response.json();
+
+        if (info.provider) {
+            const providerText = document.getElementById('provider-text');
+            providerText.textContent = `Using ${info.provider.toUpperCase()} for analysis`;
+
+            if (info.model) {
+                providerText.textContent += ` (${info.model})`;
+            }
+
+            document.getElementById('provider-info').classList.remove('hidden');
+        }
+    } catch (error) {
+        console.error('Failed to load provider info:', error);
+    }
+}
+
+// Call on page load
+loadProviderInfo();
+</script>
+```
+
+**Add CSS:**
+```css
+.info-banner {
+    background-color: #e3f2fd;
+    padding: 0.75rem 1rem;
+    border-radius: 6px;
+    margin-bottom: 1rem;
+    font-size: 0.9rem;
+    color: #1976d2;
+}
+```
+
+### Step 3.9: Testing (2-3 hours)
+
+**Test Cases:**
+
+1. **Claude Only Configuration**
+   - Set only `ANTHROPIC_API_KEY`
+   - Verify uses Claude Agent SDK
+   - Verify analysis quality
+
+2. **Gemini Only Configuration**
+   - Set only `GEMINI_API_KEY`
+   - Verify uses Gemini API
+   - Verify custom tools work (grep, read, bash, glob)
+   - Verify analysis quality
+
+3. **Both Keys Present**
+   - Set both API keys
+   - Verify defaults to Claude
+   - Set `MODEL_PROVIDER=gemini` and verify switch
+
+4. **Tool Functionality**
+   - Test grep_search with various patterns
+   - Test read_file with large files
+   - Test run_bash with safe commands
+   - Test glob_search with complex patterns
+
+5. **Feature Parity**
+   - Ask same questions to both providers
+   - Compare response quality
+   - Verify screenshots work with both
+   - Verify reports work with both
+
+6. **Error Handling**
+   - No API keys configured
+   - Invalid API key
+   - Provider-specific errors
+
+### Step 3.10: Documentation (1 hour)
+
+**Update README.md:**
+
+```markdown
+## AI Provider Support
+
+This application supports two AI providers:
+
+### Claude Agent SDK (Default)
+- **Setup**: Set `ANTHROPIC_API_KEY` in `.env`
+- **Features**: Built-in code analysis tools, autonomous search
+- **Pricing**: $3/M input tokens (Sonnet), $1/M (Haiku)
+
+### Google Gemini API
+- **Setup**: Set `GEMINI_API_KEY` in `.env`
+- **Features**: Custom tool implementation, automatic function calling
+- **Pricing**: FREE tier (Gemini 2.5 Flash) or $1.25/M input tokens (Pro)
+- **Models**: `gemini-2.5-flash` (default), `gemini-2.5-pro`
+
+### Provider Selection
+
+The active provider is auto-detected based on which API key is configured:
+- If only `ANTHROPIC_API_KEY` → Uses Claude
+- If only `GEMINI_API_KEY` → Uses Gemini
+- If both → Uses Claude (default)
+- To force Gemini when both present: Set `MODEL_PROVIDER=gemini`
+
+### Cost Comparison
+
+| Provider | Model | Input Cost | Output Cost | Free Tier |
+|----------|-------|------------|-------------|-----------|
+| Claude | Sonnet 4.6 | $3/M | $15/M | No |
+| Claude | Haiku 4.5 | $1/M | $5/M | No |
+| Gemini | 2.5 Flash | $0/M | $0/M | Yes ✅ |
+| Gemini | 2.5 Pro | $1.25/M | $10/M | Limited |
+
+**Recommendation**: Use Gemini 2.5 Flash for development and cost-sensitive production use. Use Claude for highest quality analysis.
+```
+
+**Update CLAUDE.md:**
+
+```markdown
+## AI Provider Architecture
+
+### Multi-Provider Support (Phase 3)
+
+The app now supports both Claude Agent SDK and Gemini API:
+
+**Provider Factory Pattern** (`app/services/agent_factory.py`):
+- Auto-detects provider from `.env` configuration
+- Returns appropriate service implementation
+- Transparent to API endpoints (same interface)
+
+**Claude Agent SDK** (`app/services/agent_service.py`):
+- Built-in tools (grep, bash, read, glob)
+- Async generator pattern (requires event loop isolation)
+- Original implementation
+
+**Gemini Agent Service** (`app/services/gemini_agent_service.py`):
+- Custom tool implementation (`app/services/tools/`)
+- Automatic function calling (simpler than Claude)
+- No async generators (simpler context management)
+
+**Tool Implementation** (`app/services/tools/`):
+- `grep_tool.py` - Regex search in files
+- `read_tool.py` - File reading with encoding handling
+- `bash_tool.py` - Safe bash execution with timeouts
+- `glob_tool.py` - File pattern matching
+
+### Configuration
+
+Set in `.env`:
+```env
+# Provide one or both API keys
+ANTHROPIC_API_KEY=sk-ant-...
+GEMINI_API_KEY=...
+
+# Optional: Force specific provider
+MODEL_PROVIDER=gemini  # or "claude"
+
+# Optional: Choose Gemini model
+GEMINI_MODEL=gemini-2.5-flash  # or "gemini-2.5-pro"
+```
+
+### Feature Parity
+
+Both providers support:
+- ✅ Code repository analysis
+- ✅ Question answering
+- ✅ Screenshot generation (provider-agnostic)
+- ✅ Report generation (provider-agnostic)
+
+Provider-specific differences:
+- Claude: Built-in tools, deeper structural analysis
+- Gemini: Custom tools, faster iteration, lower cost
+```
+
+### Phase 3 Deliverable
+
+Users can:
+- **Choose AI Provider**: Set API key for Claude, Gemini, or both
+- **Auto-Detection**: Automatic provider selection from configuration
+- **Cost Optimization**: Use free Gemini tier or switch based on budget
+- **Same Features**: All functionality works with both providers
+- **Transparent**: Provider choice doesn't affect UI or report format
+
+---
+
 ## Summary Timeline
 
 | Phase | Feature | Days | Hours |
@@ -1390,7 +2122,8 @@ pgloader compliance.db postgresql://user:password@localhost/compliance
 | **Phase 2.6** | Update Endpoints | 1 | 4-5 |
 | **Phase 2.7** | Frontend | 1 | 5-6 |
 | **Phase 2.8** | Testing & Docs | 1 | 3-4 |
-| **TOTAL** | Both Features | **12-13** | **42-50** |
+| **Phase 3** | Gemini Integration | 5-6 | 18-22 |
+| **TOTAL** | All Features | **17-19** | **60-72** |
 
 ---
 

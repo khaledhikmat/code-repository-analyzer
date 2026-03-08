@@ -13,7 +13,10 @@ playwright install chromium
 2. **Configure API key:**
 ```bash
 cp .env.example .env
-# Edit .env and add: ANTHROPIC_API_KEY=your_key_here
+# Edit .env and add one of:
+# For Claude: ANTHROPIC_API_KEY=your_key_here
+# For Gemini: GEMINI_API_KEY=your_key_here
+# Or both (see AI Provider Selection below)
 ```
 
 3. **Run the app:**
@@ -51,24 +54,73 @@ http://localhost:8000
 ✅ Self-contained Markdown reports
 ✅ Session-based conversation history
 
+## AI Provider Selection
+
+**Choose your AI provider:**
+
+### Option 1: Claude Agent SDK (Default)
+```bash
+# In .env:
+ANTHROPIC_API_KEY=your_key_here
+```
+- Built-in code analysis tools
+- Highest quality responses
+- Cost: $3/M input tokens (Sonnet), $1/M (Haiku)
+
+### Option 2: Google Gemini API
+```bash
+# In .env:
+GEMINI_API_KEY=your_key_here
+MODEL_PROVIDER=gemini
+GEMINI_MODEL=gemini-2.5-flash  # or gemini-2.5-pro
+```
+- Custom tool implementation
+- **FREE tier available** (gemini-2.5-flash)
+- 40-60% cheaper than Claude
+- Cost: $0/M (free tier) or $1.25/M (Pro)
+
+### Option 3: Both (Switch Providers)
+```bash
+# In .env:
+ANTHROPIC_API_KEY=your_claude_key
+GEMINI_API_KEY=your_gemini_key
+MODEL_PROVIDER=gemini  # or "claude" to switch
+```
+
+The app will display which provider is active in the UI.
+
 ## Architecture Highlights
 
-- **Claude Agent SDK**: Handles all code exploration using grep, read, bash tools
+- **Multi-AI Support**: Claude Agent SDK or Google Gemini API
 - **Playwright + Pygments**: Generates professional code screenshots
 - **FastAPI + HTMX**: Lightweight, fast web interface
-- **Streaming SSE**: Real-time updates as agent works
+- **Provider Auto-Detection**: Automatically selects AI based on configured keys
 
 ## Cost Estimates
 
+**Claude:**
 - Initial analysis: $0.10 - $0.50
 - Per question: $0.02 - $0.10
 - Screenshots: Free (local generation)
+
+**Gemini 2.5 Flash:**
+- **FREE** tier available for development and testing
+- No cost for initial analysis or questions (within free limits)
+- Screenshots: Free (local generation)
+
+**Gemini 2.5 Pro:**
+- Initial analysis: ~$0.05 - $0.25 (40-60% cheaper than Claude)
+- Per question: ~$0.01 - $0.05
 
 Set `MAX_BUDGET_USD=5.0` in .env to control costs.
 
 ## Troubleshooting
 
-**API key issues:** Make sure `ANTHROPIC_API_KEY` is set in `.env`
+**API key issues:** Make sure either `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` is set in `.env`
+
+**"No AI provider API key configured":** Add at least one API key to `.env`
+
+**Gemini import errors:** Run `pip install google-genai`
 
 **Playwright errors:** Run `playwright install chromium`
 
@@ -79,4 +131,4 @@ uvicorn app.main:app --port 8001
 
 ---
 
-That's it! You're ready to analyze repositories with Claude Agent SDK.
+That's it! You're ready to analyze repositories with Claude or Gemini!

@@ -16,6 +16,11 @@
     </header>
 
     <div class="container">
+        <!-- Provider Info Banner -->
+        <div id="provider-banner" class="info-banner hidden">
+            <span id="provider-text"></span>
+        </div>
+
         <!-- Step 1: Create Session -->
         <div class="card" id="session-section">
             <h2>Step 1: Enter Repository URL</h2>
@@ -114,6 +119,37 @@
     <script>
         let currentSessionId = null;
         let qaCount = 0;
+
+        // Load provider info on page load
+        async function loadProviderInfo() {
+            try {
+                const response = await fetch('/api/repos/provider-info');
+                const info = await response.json();
+
+                if (info.provider) {
+                    const providerText = document.getElementById('provider-text');
+                    const providerName = info.provider.toUpperCase();
+                    let displayText = `🤖 Using ${providerName} for analysis`;
+
+                    if (info.model) {
+                        displayText += ` (${info.model})`;
+                    }
+
+                    providerText.textContent = displayText;
+                    document.getElementById('provider-banner').classList.remove('hidden');
+                } else if (info.error) {
+                    const providerText = document.getElementById('provider-text');
+                    providerText.textContent = `⚠️ ${info.error}`;
+                    document.getElementById('provider-banner').classList.remove('hidden');
+                    document.getElementById('provider-banner').classList.add('info-banner-error');
+                }
+            } catch (error) {
+                console.error('Failed to load provider info:', error);
+            }
+        }
+
+        // Call on page load
+        loadProviderInfo();
 
         // Step 1: Create Session
         document.getElementById('session-form').addEventListener('submit', async (e) => {

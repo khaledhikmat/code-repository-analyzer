@@ -8,8 +8,13 @@ load_dotenv()
 class Settings:
     """Application settings."""
 
-    # API Configuration
+    # AI Provider Configuration
     ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    MODEL_PROVIDER: str = os.getenv("MODEL_PROVIDER", "")  # "claude" | "gemini" | ""
+
+    # Gemini Settings
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
     # Agent Configuration
     MAX_BUDGET_USD: float = float(os.getenv("MAX_BUDGET_USD", "5.0"))
@@ -32,5 +37,25 @@ class Settings:
         self.WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
         self.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
         self.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    def get_active_provider(self) -> str:
+        """Auto-detect provider based on API keys.
+
+        Returns:
+            "claude" or "gemini"
+
+        Raises:
+            ValueError: If no API key is configured
+        """
+        if self.MODEL_PROVIDER:
+            return self.MODEL_PROVIDER
+
+        # Auto-detect: default to Claude if both present
+        if self.ANTHROPIC_API_KEY:
+            return "claude"
+        elif self.GEMINI_API_KEY:
+            return "gemini"
+        else:
+            raise ValueError("No AI provider API key configured. Please set ANTHROPIC_API_KEY or GEMINI_API_KEY in .env")
 
 settings = Settings()
